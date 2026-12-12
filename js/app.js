@@ -80,114 +80,137 @@ async function refresh() {
 }
 
 // ------------------------------------------------------------ pagina's
+// ------------------------------------------------------------ iconen
+const ICON = {
+  home: '<path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  group: '<path d="M4 20V11M10 20V4M16 20v-7M22 20H2"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  story: '<path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  flame: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
+  check: '<path d="M5 12l5 5 9-10"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  chev: '<path d="M6 9l6 6 6-6"/>',
+  back: '<path d="M15 6l-6 6 6 6"/>',
+  pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+  bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+};
+const ic = (name, size = 24, sw = 2, fill = 'none') => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${fill}" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name]}</svg>`;
+
+function ago(iso, dayISO) {
+  if (dayISO && dayISO !== today()) return L.fmtShort(dayISO);
+  const ms = Date.now() - new Date(iso).getTime();
+  if (!(ms >= 0)) return '';
+  const m = Math.floor(ms / 60000);
+  if (m < 2) return 'zojuist';
+  if (m < 60) return m + ' min geleden';
+  const h = Math.floor(m / 60);
+  if (h < 24) return h + ' uur geleden';
+  const d = Math.floor(h / 24);
+  return d === 1 ? 'gisteren' : d + ' dagen geleden';
+}
+const msShort = (i) => (i === 3 ? 'einddoel' : 'wk ' + (i + 1) * 10);
+
+// ------------------------------------------------------------ pagina's
+function tabbar() {
+  const v = state.view;
+  const own = (state.profileId || me().id) === me().id;
+  const active = v === 'home' ? 'home' : v === 'group' ? 'group' : v === 'stories' ? 'stories'
+    : v === 'profile' ? (own ? 'me' : 'group') : '';
+  const tab = (key, icon, label, view) => `<button class="tab ${active === key ? 'on' : ''}" data-act="nav" data-v="${view}" ${active === key ? 'aria-current="page"' : ''}>${ic(icon, 24, active === key ? 2.2 : 1.9)}<span>${label}</span></button>`;
+  return `<nav class="tabbar" aria-label="Hoofdmenu">
+    ${tab('home', 'home', 'Home', 'home')}${tab('group', 'group', 'Groep', 'group')}
+    <button class="tab-plus" data-act="nav" data-v="checkin" aria-label="Inchecken">${ic('plus', 30, 2.6)}</button>
+    ${tab('stories', 'story', 'Verhalen', 'stories')}${tab('me', 'user', 'Ik', 'profile')}
+  </nav>`;
+}
+
 function layout(content) {
-  const m = me();
-  const nav = [['home', 'Overzicht'], ['checkin', 'Check-in'], ['stories', 'Strijdverhalen'], ['profile', 'Mijn doelen']];
-  return `
-  <header class="top"><div class="top-in">
-    <div class="brand"><div class="logo">X</div>${esc(S().site_name)}</div>
-    <nav class="nav">
-      ${nav.map(([v, l]) => `<button data-act="nav" data-v="${v}" class="${state.view === v || (v === 'checkin' && state.view === 'backfill') ? 'on' : ''}">${l}</button>`).join('')}
-      ${isAdmin() ? `<button data-act="nav" data-v="admin" class="admin ${state.view === 'admin' ? 'on' : ''}">Beheer</button>` : ''}
-    </nav>
-    <div class="who"><span>${esc(m.name)}</span><span class="avatar">${initial(m.name)}</span></div>
-  </div></header>
-  <main>${content}</main>${state.modal ? renderModal() : ''}`;
+  const focus = state.view === 'checkin' || state.view === 'backfill';
+  const w = L.weekNumber(S(), today());
+  const top = focus ? '' : `<header class="top"><div class="top-in"><div class="wm" aria-label="X-man challenge">X<i>-</i>MAN</div>
+    <div class="top-r">${isAdmin() ? `<button class="pill-sm" data-act="nav" data-v="admin">Beheer</button>` : ''}${w > 0 ? `<span class="wk">Week ${w}<em>/ ${L.totalWeeks(S())}</em></span>` : ''}</div></div></header>`;
+  return `${top}<main class="page ${focus ? 'focus' : ''}">${content}</main>${focus ? '' : tabbar()}${state.modal ? renderModal() : ''}`;
 }
 
 function renderLogin() {
   $app.innerHTML = `<div class="login card">
-    <div class="brand" style="margin-bottom:16px"><div class="logo">X</div>X-man challenge</div>
+    <div class="wm" style="margin-bottom:20px">X<i>-</i>MAN</div>
     <h2>Welkom</h2>
-    <p>Je logt in met je persoonlijke link. Die heb je van de beheerder gekregen.</p>
-    <p>Open die link op deze telefoon of computer; daarna onthoudt de site je.</p>
+    <p>Open je persoonlijke link van de beheerder op deze telefoon. Daarna onthoudt de site je.</p>
     ${state.error ? `<p style="color:var(--bad);font-weight:600">${esc(state.error)}</p>` : ''}
-    <div class="field"><label>Zit je in de app op je beginscherm? Plak hier je persoonlijke link of code</label>
-      <input type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://…#t=… of alleen de code" data-bind="loginText" value="${esc(state.loginText || '')}">
-      <button class="btn pri" data-act="login">Inloggen</button></div>
+    <div class="field"><label for="lg">Zit je in de app op je beginscherm? Plak hier je link of code</label>
+      <input id="lg" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://…#t=… of alleen de code" data-bind="loginText" value="${esc(state.loginText || '')}">
+      <button class="btn pri" data-act="login" style="margin-top:6px">Inloggen</button></div>
     <p class="muted small">Link kwijt? Vraag de beheerder om een nieuwe.</p></div>`;
 }
 
-function teaser() {
-  const items = L.recentStories(state.snap, 3);
-  const newest = items[0] ? items[0].created_at : null;
-  return `<section class="card teaser"><h3>Nieuwste strijdverhalen</h3>
-    <div class="list">${items.map((st, i) => `<button class="tease" data-act="openStoryFromHome" data-k="${esc(storyKey(st))}">
-      <span class="avatar sm">${initial(st.name)}</span>
-      <span class="grow"><b>${esc(st.title)}</b><span class="small muted" style="display:block">${esc(st.name)} · ${L.fmtShort(st.day)}</span><span class="small tease-pre">${esc(String(st.body).split(/\n+/)[0])}</span></span>
-      ${i === 0 && newest && (Date.now() - new Date(newest).getTime()) < 36 * 3600 * 1000 ? '<span class="chip done">Nieuw</span>' : ''}</button>`).join('') || '<p class="empty">Nog geen strijdverhalen. Schrijf de eerste bij je check-in.</p>'}</div>
-    <button class="btn" style="margin-top:12px;width:100%" data-act="nav" data-v="stories">Alle strijdverhalen →</button></section>`;
-}
-
+// ---- home
 function viewHome() {
   const s = S(), t = today();
-  const total = L.totalDays(s);
-  const idx = L.dayIndex(s, t);
-  const started = idx >= 0;
-  const week = L.weekNumber(s, t);
-  const ms = L.milestoneDates(s);
   const cur = L.currentMilestone(s, t);
-  const pctNow = Math.max(0, Math.min(100, ((idx + 1) / total) * 100));
-  const rows = L.sortBoard(L.buildBoard(state.snap, t), state.sort);
-  const doneToday = rows.filter((r) => r.today);
-  const notYet = rows.filter((r) => !r.today);
-  const feed = L.recentActivity(state.snap, 8);
+  const rows = L.buildBoard(state.snap, t);
+  const mine = rows.find((r) => r.member.id === me().id);
+  const rank = (r) => (r.member.id === me().id ? 0 : r.today ? (r.today.status === 'done' ? 1 : 2) : 3);
+  const order = rows.slice().sort((a, b) => rank(a) - rank(b) || a.member.name.localeCompare(b.member.name, 'nl'));
+  const trained = rows.filter((r) => r.today && r.today.status === 'done').length;
 
-  const timeline = `
-  <div class="timeline">
-    <div class="tl-track"></div><div class="tl-fill" style="width:${started ? pctNow : 0}%"></div>
-    ${started ? `<div class="tl-now" style="left:${Math.min(Math.max(pctNow, 6), 94)}%"><span>Nu · week ${week}</span><i></i></div>` : ''}
-    ${ms.map((d, i) => {
-      const p = ((L.dayIndex(s, d) + 1) / total) * 100;
-      const end = i === 3;
-      return `<div class="tl-ms ${end ? 'end' : ''}" style="left:${p}%"></div>
-        <div class="tl-lb ${end ? 'end' : ''}" style="left:${p}%">${end ? L.fmtShort(d).replace(/^\w+ /, '') : 'wk ' + (i + 1) * 10}</div>`;
-    }).join('')}
-  </div>`;
+  const stories = order.map((r) => {
+    const mineRow = r.member.id === me().id;
+    const st = r.today ? r.today.status : '';
+    const badge = st === 'done' ? `<span class="badge">${ic('check', 12, 3.4)}</span>` : st === 'rest' ? `<span class="badge rest">${ic('moon', 12, 2.6)}</span>` : '';
+    const act = mineRow && !r.today ? 'data-act="nav" data-v="checkin"' : `data-act="profile" data-id="${r.member.id}"`;
+    return `<button class="st ${st}" ${act}><span class="av"><span class="avatar">${initial(r.member.name)}</span>${badge}</span><span>${mineRow ? 'Jij' : esc(r.member.name)}</span></button>`;
+  }).join('');
 
-  const board = rows.map((r, i) => {
-    const m = r.member;
-    const status = r.today ? `<span class="chip done">${r.today.status === 'done' ? 'Getraind' : 'Rustdag'}</span>`
-      : (r.idleDays !== null && r.idleDays >= 3 ? `<span class="chip warn">${r.idleDays} dagen stil</span>` : '');
-    return `<button class="brow ${m.id === me().id ? 'me' : ''}" data-act="profile" data-id="${m.id}">
-      <div class="rank">${i + 1}</div>
-      <span class="avatar sm">${initial(m.name)}</span>
-      <div class="bname"><b>${esc(m.name)}</b><span>${esc(r.goalText)}</span></div>
-      <div class="bar"><div class="bar-top"><span>${r.pct === null ? '–' : r.pct + '%'}</span>${r.delta ? `<span class="muted">${r.delta > 0 ? '+' : ''}${r.delta} deze week</span>` : ''}</div>
-        <div class="bar-track"><div class="bar-fill" style="width:${r.pct || 0}%"></div></div></div>
-      <div class="reg"><b>${r.reg === null ? '–' : r.reg}</b><span>regelmaat</span></div>
-      <div>${status}</div></button>`;
+  const hero = mine ? `<section class="card hero" aria-label="Jouw stand">
+    <div class="ring" style="--p:${mine.pct || 0}"><div><b>${mine.pct === null ? '–' : mine.pct + '%'}</b><span>naar ${msShort(cur)}</span></div></div>
+    <div class="hstats">
+      <div><div class="num">${mine.reg === null ? '–' : mine.reg}</div><small>Regelmaat</small></div>
+      <div class="flame">${ic('flame', 26, 2, 'currentColor')}<div><span class="num">${mine.streak}</span> <small style="display:inline">${mine.streak === 1 ? 'dag' : 'dagen'} op rij</small></div></div>
+    </div></section>` : '';
+
+  const my = mine && mine.today;
+  const strip = my
+    ? `<button class="today" data-act="edit" data-v="${t}"><span class="ic">${ic(my.status === 'done' ? 'check' : 'moon', 20, 3)}</span><span class="grow"><b>${my.status === 'done' ? 'Vandaag getraind' : 'Vandaag rustdag'}</b></span><span class="go">Wijzig</span></button>`
+    : `<button class="today todo" data-act="nav" data-v="checkin"><span class="ic no">${ic('plus', 20, 2.6)}</span><span class="grow"><b>Nog niet ingecheckt</b></span><span class="go">Check in</span></button>`;
+
+  const acts = L.recentActivity(state.snap, 8).map((a) => ({ kind: 'act', t: a.updated_at, ...a }));
+  const sts = L.recentStories(state.snap, 4).map((a) => ({ kind: 'story', t: a.created_at, ...a }));
+  const feed = acts.concat(sts).sort((a, b) => (a.t < b.t ? 1 : -1)).slice(0, 6).map((f) => {
+    if (f.kind === 'story') {
+      return `<button class="post" data-act="openStoryFromHome" data-k="${esc(storyKey(f))}"><div class="post-h"><span class="avatar">${initial(f.name)}</span><div class="grow"><b>${esc(f.name)}</b><small>${ago(f.t, f.day)}</small></div><span class="chip">Strijdverhaal</span></div>
+        <h3>${esc(f.title)}</h3><div class="pre">${esc(String(f.body).split(/\n+/)[0])}</div></button>`;
+    }
+    return `<div class="post"><div class="post-h"><span class="avatar">${initial(f.name)}</span><div class="grow"><b>${esc(f.name)}</b><small>${ago(f.t, f.day)}</small></div></div><p>${esc(f.text)}</p></div>`;
   }).join('');
 
   return `
-  <section class="card">
-    <div class="row"><div><div class="eyebrow">Waar staan we</div>
-      <div class="big">${started ? `Week ${week} van ${L.totalWeeks(s)}` : 'Nog niet begonnen'}</div></div>
-      <div class="muted">Start ${L.fmtDate(s.start_date)}, laatste dag ${L.fmtDate(s.end_date)}.<br>Eerstvolgende tussendoel: <b style="color:var(--ink)">${L.MILESTONE_LABELS[cur].toLowerCase()}</b>, op ${L.fmtDate(ms[cur])}</div></div>
-    ${timeline}
-  </section>
-  <div class="cols">
-    <section class="card grow">
-      <div class="row"><h2>Scorebord</h2><div><span class="small muted">Sorteer op </span>
-        <button class="pill ${state.sort === 'pct' ? 'on' : ''}" data-act="sort" data-v="pct">Voortgang</button>
-        <button class="pill ${state.sort === 'reg' ? 'on' : ''}" data-act="sort" data-v="reg">Regelmaat</button></div></div>
-      <div class="board">${board || '<p class="empty">Nog geen deelnemers.</p>'}</div>
-      <p class="small muted">Voortgang = hoe ver je bent richting je doel van ${L.MILESTONE_LABELS[cur].toLowerCase()}. Regelmaat = hoeveel van je geplande trainingen je hebt gedaan.</p>
-    </section>
-    <div class="side">
-      <section class="card"><h3>Vandaag ingecheckt</h3>
-        <div class="list">
-          ${doneToday.map((r) => `<div class="li"><span class="avatar sm">${initial(r.member.name)}</span><span class="grow">${esc(r.member.name)}</span><span class="chip done">${r.today.status === 'done' ? 'Getraind' : 'Rustdag'}</span></div>`).join('') || '<p class="empty">Nog niemand.</p>'}
-          ${notYet.length && doneToday.length ? `<p class="small muted">Nog niet: ${notYet.map((r) => esc(r.member.name)).join(', ')}</p>` : ''}
-        </div>
-        <button class="btn lime" style="margin-top:14px;width:100%" data-act="nav" data-v="checkin">Zelf inchecken</button>
-      </section>
-      ${teaser()}
-      <section class="card"><h3>Laatste activiteit</h3>
-        <div class="list">${feed.map((f) => `<div><b>${esc(f.name)}</b> <span class="muted small">${L.fmtShort(f.day)}</span><br><span class="small">${esc(f.text)}</span></div>`).join('') || '<p class="empty">Nog niets ingevuld.</p>'}</div>
-      </section>
-    </div>
-  </div>`;
+  <div class="stories" aria-label="Wie heeft vandaag getraind">${stories}</div>
+  <div class="count"><b>${trained} van ${rows.length}</b> hebben vandaag getraind</div>
+  ${hero}${strip}
+  <h2 class="sec">Activiteit</h2>
+  ${feed || '<p class="empty">Nog niets ingevuld.</p>'}`;
+}
+
+// ---- groep
+function viewGroup() {
+  const t = today();
+  const cur = L.currentMilestone(S(), t);
+  const reg = state.sort === 'reg';
+  const rows = L.sortBoard(L.buildBoard(state.snap, t), state.sort);
+  return `
+  <h1 class="h1">GROEP</h1>
+  <div class="seg2"><button data-act="sort" data-v="pct" class="${reg ? '' : 'on'}" aria-pressed="${!reg}">Voortgang</button><button data-act="sort" data-v="reg" class="${reg ? 'on' : ''}" aria-pressed="${reg}">Regelmaat</button></div>
+  <div class="grow-list">${rows.map((r, i) => {
+    const v = reg ? r.reg : r.pct;
+    return `<button class="brow ${r.member.id === me().id ? 'me' : ''}" data-act="profile" data-id="${r.member.id}">
+      <span class="rank">${i + 1}</span><span class="avatar sm">${initial(r.member.name)}</span>
+      <span class="bname"><b>${r.member.id === me().id ? 'Jij' : esc(r.member.name)}</b><span class="bar-track" style="display:block"><span class="bar-fill" style="display:block;width:${v || 0}%"></span></span></span>
+      <span class="bval">${v === null ? '–' : v + (reg ? '' : '%')}</span></button>`;
+  }).join('') || '<p class="empty">Nog geen deelnemers.</p>'}</div>
+  <p class="small muted" style="margin:6px 0 0">Voortgang naar ${msShort(cur)}. Regelmaat is je trainingen ten opzichte van je plan.</p>`;
 }
 
 // ---- check-in
@@ -214,13 +237,6 @@ function fillableDays() {
   return out.reverse();
 }
 
-function measureFields(prefix, goals, values) {
-  return goals.filter((g) => g.kind !== 'frequentie').map((g) => `
-    <div class="field"><label>${esc(g.name)}${g.kind === 'gewicht' || g.kind === 'aantal' ? (g.unit ? ' (' + esc(g.unit) + ')' : '') : ''}</label>
-    <input type="text" inputmode="${g.kind === 'tijd' ? 'text' : 'decimal'}" placeholder="${L.KINDS[g.kind].placeholder}" value="${esc(values[g.id] ?? '')}" data-bind="${prefix}.${g.id}">
-    <small>${L.KINDS[g.kind].hint}. Leeg laten als je het niet gemeten hebt.</small></div>`).join('');
-}
-
 function viewCheckin() {
   const id = me().id;
   if (!state.day) state.day = L.lastFillableDay(S(), today());
@@ -228,30 +244,32 @@ function viewCheckin() {
   const d = state.draft;
   const days = fillableDays();
   const has = (day) => state.snap.entries.some((e) => e.member_id === id && e.day === day);
+  const goals = goalsOf(id).filter((g) => g.kind !== 'frequentie');
   return `
-  <section class="card" style="max-width:560px;width:100%;margin:0 auto">
-    <h2>Check-in</h2>
-    <p class="muted small" style="margin:4px 0 0">${L.fmtLong(state.day)}${state.day === today() ? ' (vandaag)' : ''}</p>
-    <div class="days">${days.map((x) => `<button class="dayb ${x === state.day ? 'on' : ''} ${has(x) ? 'has' : ''}" data-act="day" data-v="${x}"><span>${L.weekdayShort(x)}</span><b>${L.dayNumber(x)}</b></button>`).join('')}</div>
-    <div class="seg"><button data-act="status" data-v="done" class="${d.status === 'done' ? 'on' : ''}">Getraind</button><button data-act="status" data-v="rest" class="${d.status === 'rest' ? 'on' : ''}">Rustdag</button></div>
-    ${measureFields('draft.values', goalsOf(id), d.values)}
-    <div class="field"><label>Hoe voelde het?</label><div class="feel">${[1, 2, 3, 4, 5].map((n) => `<button data-act="feel" data-v="${n}" class="${d.feel === n ? 'on' : ''}">${n}</button>`).join('')}</div><small>1 = zwaar, 5 = top (niet verplicht)</small></div>
-    ${storyBox(d.story)}
-    <button class="btn pri" style="width:100%;margin-top:18px" data-act="saveDay">Opslaan</button>
-    ${has(state.day) ? `<button class="btn" style="width:100%;margin-top:8px" data-act="clearDay">Deze dag leegmaken</button>` : ''}
-    <p style="margin:16px 0 0"><a href="#" data-act="nav" data-v="backfill">Een dag van eerder invullen →</a></p>
-  </section>`;
+  <div class="fhead"><h1>CHECK-IN</h1><button class="x" data-act="nav" data-v="home" aria-label="Sluiten">${ic('close', 24, 2.2)}</button></div>
+  <div class="days" style="grid-template-columns:repeat(${days.length},1fr)">${days.map((x) => `<button class="dayb ${x === state.day ? 'on' : ''} ${has(x) ? 'has' : ''}" data-act="day" data-v="${x}"><span>${L.weekdayShort(x)}</span><b>${L.dayNumber(x)}</b></button>`).join('')}</div>
+  <div class="dayline">${L.fmtLong(state.day)}${state.day === today() ? ' · vandaag' : ''}</div>
+  <div class="tiles">
+    <button class="tile ${d.status === 'done' ? 'on' : ''}" data-act="status" data-v="done" aria-pressed="${d.status === 'done'}">${ic('bolt', 32, 2.2)}Getraind</button>
+    <button class="tile ${d.status === 'rest' ? 'on' : ''}" data-act="status" data-v="rest" aria-pressed="${d.status === 'rest'}">${ic('moon', 32, 2.2)}Rustdag</button>
+  </div>
+  ${goals.map((g) => `<label class="bigin"><span>${esc(g.name)}${(g.kind === 'gewicht' || g.kind === 'aantal') && g.unit ? ' (' + esc(g.unit) + ')' : ''}</span>
+    <input type="text" inputmode="${g.kind === 'tijd' ? 'text' : 'decimal'}" autocomplete="off" placeholder="${L.KINDS[g.kind].placeholder}" value="${esc(d.values[g.id] ?? '')}" data-bind="draft.values.${g.id}"></label>`).join('')}
+  <div><div class="feel-h"><span>Hoe voelde het?</span><span>1 zwaar · 5 top</span></div>
+    <div class="feel">${[1, 2, 3, 4, 5].map((n) => `<button data-act="feel" data-v="${n}" class="${d.feel === n ? 'on' : ''}" aria-pressed="${d.feel === n}">${n}</button>`).join('')}</div></div>
+  <div>${storyBox(d.story)}</div>
+  <div>${has(state.day) ? `<button class="linkbtn" data-act="clearDay">Deze dag leegmaken</button><br>` : ''}<button class="linkbtn" data-act="nav" data-v="backfill">Een eerdere week invullen</button></div>
+  <div class="savebar"><button class="btn pri big" data-act="saveDay">OPSLAAN</button></div>`;
 }
 
 function storyBox(st) {
-  const chev = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;transition:transform .2s;transform:rotate(${st.open ? 180 : 0}deg)"><path d="M6 9l6 6 6-6"/></svg>`;
-  const pen = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>`;
-  return `<button class="story-toggle" data-act="toggleStory" aria-expanded="${st.open}">${pen}<span class="grow"><b>Schrijf een strijdverhaal</b><span>Niet verplicht. Iedereen kan het lezen.</span></span>${chev}</button>
+  const chev = `<span style="display:flex;transition:transform .2s;transform:rotate(${st.open ? 180 : 0}deg)">${ic('chev', 20, 2.2)}</span>`;
+  return `<button class="story-toggle" data-act="toggleStory" aria-expanded="${st.open}">${ic('pen', 22, 2)}<span class="grow">Schrijf een strijdverhaal<small>Niet verplicht. Iedereen kan het lezen.</small></span>${chev}</button>
   ${st.open ? `<div class="story-form">
-    <div class="field" style="margin-top:0"><label for="stitle">Titel</label><input id="stitle" type="text" maxlength="${L.STORY_MAX_TITLE}" placeholder="Bijvoorbeeld: Mijn eerste 5 km onder de 27" data-bind="draft.story.title" value="${esc(st.title)}"></div>
-    <div class="field"><label for="sbody">Jouw verhaal</label><textarea id="sbody" rows="6" maxlength="${L.STORY_MAX_BODY}" placeholder="Hoe ging het? Wat viel op? Wat wil je delen met de groep?" data-bind="draft.story.body">${esc(st.body)}</textarea></div>
-    <div class="row small muted" style="margin-top:6px"><span>Zichtbaar voor iedereen in de challenge</span><span id="scount">${st.body.length} / ${L.STORY_MAX_BODY}</span></div>
-    <p class="small muted" style="margin:6px 0 0">Titel en tekst allebei leeg laten en opslaan verwijdert je strijdverhaal van deze dag.</p>
+    <label for="stitle">Titel</label><input id="stitle" type="text" maxlength="${L.STORY_MAX_TITLE}" placeholder="Mijn eerste 5 km onder de 27" data-bind="draft.story.title" value="${esc(st.title)}">
+    <label for="sbody">Jouw verhaal</label><textarea id="sbody" rows="6" maxlength="${L.STORY_MAX_BODY}" placeholder="Hoe ging het?" data-bind="draft.story.body">${esc(st.body)}</textarea>
+    <div class="row small muted"><span>Zichtbaar voor iedereen</span><span id="scount">${st.body.length} / ${L.STORY_MAX_BODY}</span></div>
+    <span class="small muted">Titel en tekst allebei leeg laten en opslaan verwijdert je strijdverhaal van deze dag.</span>
   </div>` : ''}`;
 }
 
@@ -260,21 +278,18 @@ function viewStories() {
   const list = L.recentStories(state.snap);
   if (state.openStory === null && list.length) state.openStory = storyKey(list[0]);
   return `
-  <section class="card" style="max-width:640px;width:100%;margin:0 auto">
-    <div class="eyebrow">Van iedereen</div><h2 style="font-size:30px;margin-top:2px">Strijdverhalen</h2>
-    <p class="muted small" style="margin:4px 0 0">Schrijf er zelf een bij je check-in. Tik op een verhaal om het te lezen.</p>
-  </section>
-  ${list.length === 0 ? '<section class="card" style="max-width:640px;width:100%;margin:0 auto"><p class="empty">Nog geen strijdverhalen. Schrijf de eerste bij je check-in.</p></section>' : ''}
+  <h1 class="h1">STRIJDVERHALEN</h1>
+  ${list.length === 0 ? '<section class="card"><p class="empty">Nog geen strijdverhalen. Schrijf de eerste bij je check-in.</p></section>' : ''}
   ${list.map((st) => {
     const key = storyKey(st), open = state.openStory === key, own = st.member_id === me().id;
     const paras = String(st.body).split(/\n+/).map((x) => x.trim()).filter(Boolean);
-    return `<article class="card story" style="max-width:640px;width:100%;margin:0 auto">
-      <div class="li"><span class="avatar sm">${initial(st.name)}</span><div class="grow"><b>${esc(st.name)}</b><div class="small muted">${L.fmtShort(st.day)} · week ${L.weekNumber(S(), st.day)}</div></div></div>
-      <h3 style="font-size:19px;margin-top:12px">${esc(st.title)}</h3>
+    return `<article class="card story">
+      <div class="post-h"><span class="avatar">${initial(st.name)}</span><div class="grow"><b>${esc(st.name)}</b><small class="muted" style="display:block;font-size:12px">${L.fmtShort(st.day)} · week ${L.weekNumber(S(), st.day)}</small></div></div>
+      <h3>${esc(st.title)}</h3>
       ${open ? `<div class="story-body">${paras.map((x) => `<p>${esc(x)}</p>`).join('')}</div>` : `<p class="story-preview">${esc(paras[0] || '')}</p>`}
-      <div class="row" style="justify-content:flex-start;margin-top:12px;gap:8px">
-        <button class="pill" aria-expanded="${open}" data-act="openStory" data-k="${esc(key)}">${open ? 'Inklappen' : 'Lees verder'}</button>
-        ${own ? `<button class="btn sm" data-act="edit" data-v="${st.day}">Wijzig</button>` : ''}
+      <div class="row" style="justify-content:flex-start;gap:4px;margin-top:6px">
+        <button class="linkbtn" aria-expanded="${open}" data-act="openStory" data-k="${esc(key)}">${open ? 'Inklappen' : 'Lees verder'}</button>
+        ${own ? `<button class="linkbtn" style="margin-left:16px;color:var(--mut)" data-act="edit" data-v="${st.day}">Wijzig</button>` : ''}
       </div></article>`;
   }).join('')}`;
 }
@@ -307,19 +322,17 @@ function viewBackfill() {
   const goals = goalsOf(id).filter((g) => g.kind !== 'frequentie');
   const tabs = Array.from({ length: curWeek }, (_, i) => i + 1);
   return `
-  <section class="card">
-    <h2>Eerdere weken invullen</h2>
-    <p class="muted small">Kies een week en vul per dag in of je getraind hebt. Je kunt alleen je eigen gegevens aanpassen.</p>
-    <div class="tabs">${tabs.map((w) => `<button class="pill ${w === state.week ? 'on' : ''}" data-act="week" data-v="${w}">Week ${w}</button>`).join('')}</div>
-    <div>${Object.keys(state.bf).map((d) => {
-      const x = state.bf[d];
-      return `<div class="wrow"><div class="dl">${L.fmtShort(d)}</div>
-        <div class="seg"><button data-act="bfstatus" data-d="${d}" data-v="done" class="${x.status === 'done' ? 'on' : ''}">Getraind</button><button data-act="bfstatus" data-d="${d}" data-v="rest" class="${x.status === 'rest' ? 'on' : ''}">Rust</button><button data-act="bfstatus" data-d="${d}" data-v="" class="${!x.status ? 'on' : ''}">Leeg</button></div>
-        ${goals.length ? `<div class="vals">${goals.map((g) => `<label>${esc(g.name)}<input type="text" placeholder="${L.KINDS[g.kind].placeholder}" value="${esc(x.values[g.id] ?? '')}" data-bind="bf.${d}.values.${g.id}"></label>`).join('')}</div>` : ''}
-      </div>`;
-    }).join('')}</div>
-    <div class="row" style="margin-top:16px"><button class="btn" data-act="bfrest">Lege dagen op rustdag zetten</button><button class="btn pri" data-act="bfsave">Week opslaan</button></div>
-  </section>`;
+  <div class="fhead"><h1>EERDERE WEKEN</h1><button class="x" data-act="nav" data-v="checkin" aria-label="Terug naar check-in">${ic('close', 24, 2.2)}</button></div>
+  <div class="tabs">${tabs.map((w) => `<button class="pill ${w === state.week ? 'on' : ''}" data-act="week" data-v="${w}">Week ${w}</button>`).join('')}</div>
+  <section class="card" style="padding:6px 16px">${Object.keys(state.bf).map((d) => {
+    const x = state.bf[d];
+    return `<div class="wrow"><div class="dl">${L.fmtShort(d)}</div>
+      <div class="seg"><button data-act="bfstatus" data-d="${d}" data-v="done" class="${x.status === 'done' ? 'on' : ''}">Getraind</button><button data-act="bfstatus" data-d="${d}" data-v="rest" class="${x.status === 'rest' ? 'on' : ''}">Rust</button><button data-act="bfstatus" data-d="${d}" data-v="" class="${!x.status ? 'on' : ''}">Leeg</button></div>
+      ${goals.length ? `<div class="vals">${goals.map((g) => `<label>${esc(g.name)}<input type="text" placeholder="${L.KINDS[g.kind].placeholder}" value="${esc(x.values[g.id] ?? '')}" data-bind="bf.${d}.values.${g.id}"></label>`).join('')}</div>` : ''}
+    </div>`;
+  }).join('')}</section>
+  <button class="linkbtn" data-act="bfrest">Lege dagen op rustdag zetten</button>
+  <div class="savebar"><button class="btn pri big" data-act="bfsave">WEEK OPSLAAN</button></div>`;
 }
 
 // ---- profiel
@@ -337,41 +350,39 @@ function viewProfile() {
   const ms = L.milestoneDates(s);
   const log = state.snap.entries.filter((e) => e.member_id === m.id).sort((a, b) => (a.day < b.day ? 1 : -1)).slice(0, 14);
   const goalById = new Map(goals.map((g) => [g.id, g]));
+  const w = L.weekNumber(s, t);
 
   return `
-  <section class="card">
-    <div class="row"><div><div class="eyebrow">${own ? 'Mijn doelen' : 'Profiel'}</div><div class="big">${esc(m.name)}</div></div>
-      ${!own ? `<button class="btn" data-act="profile" data-id="${me().id}">Naar mijn eigen profiel</button>` : ''}</div>
-    <div class="row" style="justify-content:flex-start;gap:32px;margin-top:16px">
-      <div><div class="big" style="font-size:44px">${prog.pct === null ? '–' : prog.pct + '%'}</div><div class="muted small">voortgang naar ${L.MILESTONE_LABELS[cur].toLowerCase()}</div></div>
-      <div><div class="big" style="font-size:44px">${reg.score === null ? '–' : reg.score}</div><div class="muted small">regelmaat (${reg.done} van ${reg.planned} gepland)</div></div>
-      <div><div class="big" style="font-size:44px">${L.streak(state.snap.entries, m.id, t)}</div><div class="muted small">dagen op rij ingevuld</div></div>
-    </div>
-  </section>
-  <section class="card"><h3>Trainingen per week</h3>
-    <div class="grid">${weeks.map((n, i) => {
-      const p = L.plannedPerWeek(m, state.snap, L.milestoneOfWeek(i + 1));
-      const cls = n === null ? 'future' : n === 0 ? '' : n < p ? 'l1' : n === p ? 'l2' : 'l3';
-      return `<div class="cell ${cls}" title="Week ${i + 1}">${n === null ? '' : n}</div>`;
-    }).join('')}</div>
-    <p class="small muted">Elk vakje is een week. Plan nu: ${plan}× per week.</p>
-  </section>
-  <section class="card"><h3>Doelen</h3>
-    ${goals.length === 0 ? '<p class="empty">De beheerder heeft nog geen doelen ingesteld.</p>' : goals.map((g) => {
-      const now = L.goalCurrent(g, state.snap, t);
-      const f = (i) => L.fmt(g, g.targets[i]);
-      return `<div style="margin-top:14px"><b>${esc(g.name)}</b> <span class="muted small">(${g.better === 'lager' ? 'lager' : 'hoger'} is beter)</span>
-      <div class="tablewrap"><table><tr><th>Start</th><th>Nu</th>${L.MILESTONE_LABELS.map((l, i) => `<th class="${i === cur ? 'cur' : ''}">${l}<br><span style="text-transform:none;letter-spacing:0">${L.fmtShort(ms[i]).replace(/^\w+ /, '')}</span></th>`).join('')}</tr>
-      <tr><td>${L.fmt(g, g.start)}</td><td><b>${now === null ? '–' : L.fmt(g, now)}</b></td>${[0, 1, 2, 3].map((i) => `<td class="${i === cur ? 'cur' : ''}">${f(i)}</td>`).join('')}</tr></table></div></div>`;
-    }).join('')}
-  </section>
-  <section class="card"><h3>Logboek</h3>
-    <div class="list">${log.map((e) => {
-      const ks = state.snap.measurements.filter((k) => k.member_id === m.id && k.day === e.day).map((k) => { const g = goalById.get(k.goal_id); return g ? `${esc(g.name)} ${L.fmt(g, k.value)}` : ''; }).filter(Boolean);
-      return `<div class="li"><div class="grow"><b>${L.fmtShort(e.day)}</b> · ${e.status === 'done' ? 'Getraind' : 'Rustdag'}${e.feel ? ` · gevoel ${e.feel}` : ''}${ks.length ? `<br><span class="small muted">${ks.join(' · ')}</span>` : ''}</div>
-      ${own ? `<button class="btn sm" data-act="edit" data-v="${e.day}">Wijzig</button>` : ''}</div>`;
-    }).join('') || '<p class="empty">Nog niets ingevuld.</p>'}</div>
-  </section>`;
+  ${own ? '' : `<button class="linkbtn" data-act="nav" data-v="group" style="display:flex;align-items:center;gap:4px">${ic('back', 20, 2.2)}Groep</button>`}
+  <div class="li" style="gap:16px;margin-top:4px"><span class="avatar lg">${initial(m.name)}</span><div><h1 class="h1" style="margin:0;line-height:1">${esc(m.name.toUpperCase())}</h1><div class="small muted" style="margin-top:4px">${w > 0 ? `Week ${w} van ${L.totalWeeks(s)}` : 'Nog niet begonnen'}</div></div></div>
+  <div class="tiles3" style="margin-top:6px">
+    <div class="tile-s"><div class="num">${prog.pct === null ? '–' : prog.pct + '%'}</div><small>Voortgang</small></div>
+    <div class="tile-s"><div class="num">${reg.score === null ? '–' : reg.score}</div><small>Regelmaat</small></div>
+    <div class="tile-s"><div class="num">${L.streak(state.snap.entries, m.id, t)}<span style="color:var(--acc);display:flex">${ic('flame', 22, 2, 'currentColor')}</span></div><small>Dagen op rij</small></div>
+  </div>
+  <h2 class="sec">Doelen</h2>
+  ${goals.length === 0 ? '<section class="card"><p class="empty">De beheerder heeft nog geen doelen ingesteld.</p></section>' : goals.map((g) => {
+    const pg = prog.perGoal.find((x) => x.goal.id === g.id);
+    const now = L.goalCurrent(g, state.snap, t);
+    const pct = pg && Number.isFinite(pg.pct) ? pg.pct : 0;
+    return `<section class="goal"><div class="goal-top"><b>${esc(g.name)}</b><span class="num">${pct}%</span></div>
+      <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+      <div class="goal-sub"><span>${L.MILESTONE_LABELS[cur]}</span><span>Nu <b>${now === null ? '–' : L.fmt(g, now)}</b> · doel <b>${pg ? L.fmt(g, pg.target) : '–'}</b></span></div>
+      <details><summary>Alle tussenstappen</summary><div class="tablewrap"><table><tr><th>Start</th>${L.MILESTONE_LABELS.map((l, i) => `<th class="${i === cur ? 'cur' : ''}">${l}<br><span style="text-transform:none;letter-spacing:0">${L.fmtShort(ms[i]).replace(/^\w+ /, '')}</span></th>`).join('')}</tr>
+      <tr><td>${L.fmt(g, g.start)}</td>${[0, 1, 2, 3].map((i) => `<td class="${i === cur ? 'cur' : ''}">${L.fmt(g, g.targets[i])}</td>`).join('')}</tr></table></div></details></section>`;
+  }).join('')}
+  <h2 class="sec">Trainingen per week</h2>
+  <section class="card"><div class="grid" style="margin-top:0">${weeks.map((n, i) => {
+    const p = L.plannedPerWeek(m, state.snap, L.milestoneOfWeek(i + 1));
+    const cls = n === null ? 'future' : n === 0 ? '' : n < p ? 'l1' : n === p ? 'l2' : 'l3';
+    return `<div class="cell ${cls}" title="Week ${i + 1}">${n === null ? '' : n}</div>`;
+  }).join('')}</div><p class="small muted" style="margin:10px 0 0">Elk vakje is een week. Plan nu: ${plan}× per week.</p></section>
+  <h2 class="sec">Logboek</h2>
+  <section class="card"><div class="list" style="margin-top:0">${log.map((e) => {
+    const ks = state.snap.measurements.filter((k) => k.member_id === m.id && k.day === e.day).map((k) => { const g = goalById.get(k.goal_id); return g ? `${esc(g.name)} ${L.fmt(g, k.value)}` : ''; }).filter(Boolean);
+    return `<div class="li"><div class="grow"><b>${L.fmtShort(e.day)}</b> · ${e.status === 'done' ? 'Getraind' : 'Rustdag'}${e.feel ? ` · gevoel ${e.feel}` : ''}${ks.length ? `<br><span class="small muted">${ks.join(' · ')}</span>` : ''}</div>
+    ${own ? `<button class="linkbtn" data-act="edit" data-v="${e.day}">Wijzig</button>` : ''}</div>`;
+  }).join('') || '<p class="empty">Nog niets ingevuld.</p>'}</div></section>`;
 }
 
 // ---- beheer
@@ -468,7 +479,7 @@ function render() {
   if (!state.admin) {
     state.admin = { start: L.isoToDMY(S().start_date), end: L.isoToDMY(S().end_date), siteName: S().site_name, newName: '', editing: null };
   }
-  const views = { home: viewHome, stories: viewStories, checkin: viewCheckin, backfill: viewBackfill, profile: viewProfile, admin: viewAdmin };
+  const views = { home: viewHome, group: viewGroup, stories: viewStories, checkin: viewCheckin, backfill: viewBackfill, profile: viewProfile, admin: viewAdmin };
   const v = state.view === 'admin' && !isAdmin() ? 'home' : state.view;
   const scroll = window.scrollY;
   $app.innerHTML = layout(views[v]());
@@ -656,7 +667,7 @@ document.addEventListener('change', (ev) => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && state.snap && !state.admin?.editing && state.view === 'home') refresh();
+  if (document.visibilityState === 'visible' && state.snap && !state.admin?.editing && (state.view === 'home' || state.view === 'group')) refresh();
 });
 
 // ------------------------------------------------------------ start
