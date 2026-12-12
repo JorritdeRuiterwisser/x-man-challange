@@ -187,8 +187,14 @@ function viewHome() {
   const cur = L.currentMilestone(s, t);
   const rows = L.buildBoard(state.snap, t);
   const mine = rows.find((r) => r.member.id === me().id);
-  const rank = (r) => (r.member.id === me().id ? 0 : r.today ? (r.today.status === 'done' ? 1 : 2) : 3);
-  const order = rows.slice().sort((a, b) => rank(a) - rank(b) || a.member.name.localeCompare(b.member.name, 'nl'));
+  // Wie het laatst heeft ingecheckt staat vooraan; daarna wie nog moet inchecken (jij eerst).
+  const order = rows.slice().sort((a, b) => {
+    if (!!a.today !== !!b.today) return a.today ? -1 : 1;
+    if (a.today) return a.today.updated_at < b.today.updated_at ? 1 : a.today.updated_at > b.today.updated_at ? -1 : 0;
+    const am = a.member.id === me().id, bm = b.member.id === me().id;
+    if (am !== bm) return am ? -1 : 1;
+    return a.member.name.localeCompare(b.member.name, 'nl');
+  });
   const trained = rows.filter((r) => r.today && r.today.status === 'done').length;
 
   const stories = order.map((r) => {
