@@ -674,6 +674,147 @@ $$;
 revoke all on function app_private.create_first_admin(text) from public, anon, authenticated;
 revoke all on function app_private.reset_member_token(text) from public, anon, authenticated;
 
+-- ---------------------------------------------------------------------
+-- Pushmeldingen: abonnementen per apparaat + wat er al verstuurd is
+-- ---------------------------------------------------------------------
+
+create table if not exists public.push_subs (
+  id         uuid primary key default gen_random_uuid(),
+  member_id  uuid not null references public.members (id) on delete cascade,
+  endpoint   text not null unique,
+  p256dh     text not null,
+  auth       text not null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.push_sent (
+  kind       text not null check (kind in ('checkin', 'idle')),
+  member_id  uuid not null references public.members (id) on delete cascade,
+  day        date not null,
+  created_at timestamptz not null default now(),
+  primary key (kind, member_id, day)
+);
+
+alter table public.push_subs enable row level security;
+alter table public.push_sent enable row level security;
+revoke all on public.push_subs, public.push_sent from public, anon, authenticated;
+
+-- Een apparaat aanmelden voor meldingen (alleen voor jezelf).
+create or replace function public.xm_push_subscribe(p_token text, p_endpoint text, p_p256dh text, p_auth text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  m public.members;
+begin
+  m := app_private.require_member(p_token);
+  if p_endpoint is null or p_endpoint !~ '^https://' or char_length(p_endpoint) > 1000
+     or coalesce(char_length(p_p256dh), 0) not between 10 and 200
+     or coalesce(char_length(p_auth), 0) not between 10 and 100 then
+    raise exception 'Dit apparaat kan geen meldingen ontvangen';
+  end if;
+  insert into public.push_subs (member_id, endpoint, p256dh, auth)
+  values (m.id, p_endpoint, p_p256dh, p_auth)
+  on conflict (endpoint) do update set member_id = m.id, p256dh = excluded.p256dh, auth = excluded.auth;
+  -- maximaal 10 apparaten per persoon
+  delete from public.push_subs
+   where member_id = m.id
+     and id not in (select id from public.push_subs where member_id = m.id order by created_at desc limit 10);
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+create or replace function public.xm_push_unsubscribe(p_token text, p_endpoint text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  m public.members;
+begin
+  m := app_private.require_member(p_token);
+  delete from public.push_subs where endpoint = p_endpoint and member_id = m.id;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+-- Wordt alleen door de meldingsdienst gebruikt (service_role). Geeft terug wie
+-- welke melding moet krijgen en markeert die meteen als verstuurd, zodat niemand
+-- dezelfde melding twee keer krijgt. Meerdere keer aanroepen is dus veilig.
+create or replace function public.xm_push_claim(p_idle boolean default false)
+returns table (o_sub uuid, o_endpoint text, o_p256dh text, o_auth text, o_title text, o_body text)
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  t date := app_private.today();
+  r record;
+  start_d date;
+begin
+  delete from public.push_sent where day < t - 30;
+
+  -- 1. Iemand heeft vandaag getraind
+  for r in
+    with c as (
+      insert into public.push_sent (kind, member_id, day)
+      select 'checkin', e.member_id, t from public.entries e where e.day = t and e.status = 'done'
+      on conflict do nothing
+      returning member_id
+    )
+    select c.member_id, m.name from c join public.members m on m.id = c.member_id
+  loop
+    return query
+      select s.id, s.endpoint, s.p256dh, s.auth, 'X-MAN'::text,
+             case when exists (select 1 from public.entries x where x.member_id = s.member_id and x.day = t)
+                  then r.name || ' heeft getraind.'
+                  else r.name || ' heeft getraind. En jij?' end
+        from public.push_subs s
+       where s.member_id <> r.member_id;
+  end loop;
+
+  -- 2. Iemand is al een tijd stil (3, 7 of 14 dagen), alleen bij de dagelijkse controle
+  select st.start_date into start_d from public.settings st where st.id = 1;
+  if p_idle and t >= start_d then
+    for r in
+      with last as (
+        select e.member_id, max(e.day) as d from public.entries e group by e.member_id
+      ), due as (
+        select l.member_id, (t - l.d) as n from last l where (t - l.d) in (3, 7, 14)
+      ), c as (
+        insert into public.push_sent (kind, member_id, day)
+        select 'idle', due.member_id, t from due
+        on conflict do nothing
+        returning member_id
+      )
+      select c.member_id, m.name, due.n
+        from c join due on due.member_id = c.member_id join public.members m on m.id = c.member_id
+    loop
+      return query
+        select s.id, s.endpoint, s.p256dh, s.auth, 'X-MAN'::text,
+               case when s.member_id = r.member_id
+                    then 'Je bent al ' || r.n || ' dagen stil. Kom op, check in!'
+                    else r.name || ' is al ' || r.n || ' dagen stil. Tijd voor een duw?' end
+          from public.push_subs s;
+    end loop;
+  end if;
+end;
+$$;
+
+revoke all on function public.xm_push_subscribe(text, text, text, text) from public;
+revoke all on function public.xm_push_unsubscribe(text, text) from public;
+revoke all on function public.xm_push_claim(boolean) from public, anon, authenticated;
+grant execute on function public.xm_push_subscribe(text, text, text, text) to anon, authenticated;
+grant execute on function public.xm_push_unsubscribe(text, text) to anon, authenticated;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function public.xm_push_claim(boolean) to service_role;
+  end if;
+end $$;
+
 -- =====================================================================
 -- STAP 3: maak je eigen beheerlink.
 --

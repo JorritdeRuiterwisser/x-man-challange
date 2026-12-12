@@ -1,5 +1,6 @@
 import * as L from './logic.js';
 import { rpc, getToken, setToken, clearToken, ApiError } from './api.js';
+import { VAPID_PUBLIC_KEY } from './config.js';
 
 const $app = document.getElementById('app');
 const $toast = document.getElementById('toast');
@@ -10,6 +11,7 @@ const state = {
   snap: null, token: '', view: 'home', sort: 'pct', profileId: null,
   day: null, draft: null, week: null, bf: null,
   admin: null, modal: null, error: '', busy: false,
+  push: { on: false, busy: false },
 };
 
 // ------------------------------------------------------------ hulpjes
@@ -41,11 +43,43 @@ function siteLink(token) {
   return location.origin + location.pathname + '#t=' + token;
 }
 
+// ------------------------------------------------------------ meldingen
+const PUSH_OK = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const IS_IOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+const IS_APP = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+
+function keyBytes(b64) {
+  const pad = '='.repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+async function pushRegistration() {
+  const existing = await navigator.serviceWorker.getRegistration();
+  return existing || navigator.serviceWorker.register('sw.js');
+}
+
+// Kijk of dit apparaat al meldingen heeft, en geef dat door aan de server (voor als het daar kwijt is).
+async function pushCheck() {
+  if (!PUSH_OK) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = reg && await reg.pushManager.getSubscription();
+    state.push.on = !!sub && Notification.permission === 'granted';
+    if (state.push.on) {
+      const j = sub.toJSON();
+      rpc('xm_push_subscribe', { p_token: state.token, p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth }).catch(() => {});
+    }
+    if (state.view === 'profile') render();
+  } catch { /* geen meldingen */ }
+}
+
 // ------------------------------------------------------------ laden
 async function load() {
   try {
     state.snap = await rpc('xm_snapshot', { p_token: state.token });
     state.error = '';
+    pushCheck();
   } catch (e) {
     if (e instanceof ApiError && (e.status === 401 || e.status === 403 || /niet geldig/.test(e.message))) {
       clearToken();
@@ -95,6 +129,7 @@ const ICON = {
   pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
   moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
   bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
 };
 const ic = (name, size = 24, sw = 2, fill = 'none') => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${fill}" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name]}</svg>`;
 
@@ -127,7 +162,7 @@ function tabbar() {
 }
 
 function layout(content) {
-  const focus = state.view === 'checkin' || state.view === 'backfill';
+  const focus = state.view === 'checkin' || state.view === 'backfill' || (state.view === 'admin' && !!(state.admin && state.admin.editing));
   const w = L.weekNumber(S(), today());
   const top = focus ? '' : `<header class="top"><div class="top-in"><div class="wm" aria-label="X-man challenge">X<i>-</i>MAN</div>
     <div class="top-r">${isAdmin() ? `<button class="pill-sm" data-act="nav" data-v="admin">Beheer</button>` : ''}${w > 0 ? `<span class="wk">Week ${w}<em>/ ${L.totalWeeks(S())}</em></span>` : ''}</div></div></header>`;
@@ -336,6 +371,18 @@ function viewBackfill() {
 }
 
 // ---- profiel
+function notifRow() {
+  const row = (on, title, sub, btn) => `<div class="notif ${on ? 'on' : ''}"><span class="ic">${ic('bell', 20, 2)}</span><div class="grow"><b>${title}</b><small>${sub}</small></div>${btn}</div>`;
+  if (!PUSH_OK) {
+    if (IS_IOS && !IS_APP) return row(false, 'Meldingen', 'Zet de site eerst op je beginscherm', '');
+    return row(false, 'Meldingen', 'Dit apparaat ondersteunt ze niet', '');
+  }
+  if (Notification.permission === 'denied') return row(false, 'Meldingen', 'Geblokkeerd in de instellingen van je telefoon', '');
+  return state.push.on
+    ? row(true, 'Meldingen aan', 'Bij een check-in en als iemand stil is', `<button class="pill" data-act="pushOff">Uit</button>`)
+    : row(false, 'Meldingen', 'Weet wanneer anderen trainen', `<button class="pill on" data-act="pushOn">Zet aan</button>`);
+}
+
 function viewProfile() {
   const id = state.profileId || me().id;
   const m = memberById(id) || me();
@@ -360,6 +407,7 @@ function viewProfile() {
     <div class="tile-s"><div class="num">${reg.score === null ? '–' : reg.score}</div><small>Regelmaat</small></div>
     <div class="tile-s"><div class="num">${L.streak(state.snap.entries, m.id, t)}<span style="color:var(--acc);display:flex">${ic('flame', 22, 2, 'currentColor')}</span></div><small>Dagen op rij</small></div>
   </div>
+  ${own ? notifRow() : ''}
   <h2 class="sec">Doelen</h2>
   ${goals.length === 0 ? '<section class="card"><p class="empty">De beheerder heeft nog geen doelen ingesteld.</p></section>' : goals.map((g) => {
     const pg = prog.perGoal.find((x) => x.goal.id === g.id);
@@ -392,30 +440,27 @@ function viewAdmin() {
   const ms = state.snap.members;
   const adminCount = ms.filter((m) => m.role === 'admin').length;
   return `
-  <section class="card"><h2>Beheer</h2>
-    <p class="muted small">Elke deelnemer heeft een eigen persoonlijke link, zonder wachtwoord. Een link laat je maar één keer zien, direct na het aanmaken. Ben je hem kwijt, maak dan een nieuwe link; de oude werkt dan niet meer.</p></section>
-  <section class="card"><h3>Challenge</h3>
+  <h1 class="h1">BEHEER</h1>
+  <section class="card"><div class="field" style="margin-top:0"><label for="nn">Deelnemer toevoegen</label>
+    <div class="li"><input id="nn" type="text" placeholder="Voornaam" data-bind="admin.newName" value="${esc(state.admin.newName)}" maxlength="40"><button class="btn pri" data-act="addMember">Toevoegen</button></div></div></section>
+  <h2 class="sec">Deelnemers <span class="muted">${ms.length}</span></h2>
+  ${ms.map((m) => `<section class="member">
+    <div class="li"><span class="avatar">${initial(m.name)}</span><div class="grow"><b>${esc(m.name)}</b> ${m.role === 'admin' ? '<span class="chip done">beheerder</span>' : ''}<small class="muted" style="display:block;font-size:12px">${goalsOf(m.id).length} doel(en)</small></div></div>
+    <div class="mact"><button class="btn sm pri" data-act="goals" data-id="${m.id}">Doelen</button><button class="btn sm" data-act="resetLink" data-id="${m.id}">Nieuwe link</button><button class="btn sm" data-act="rename" data-id="${m.id}">Naam</button></div>
+    <div class="mact" style="gap:18px;margin-top:2px">
+      ${m.role === 'admin' ? (adminCount > 1 ? `<button class="linkbtn" data-act="role" data-id="${m.id}" data-v="member">Geen beheerder meer</button>` : '') : `<button class="linkbtn" data-act="role" data-id="${m.id}" data-v="admin">Maak beheerder</button>`}
+      ${m.id !== me().id ? `<button class="linkbtn danger" data-act="delete" data-id="${m.id}">Verwijder</button>` : ''}
+    </div></section>`).join('')}
+  <p class="small muted" style="margin:4px 0 0">Een link zie je maar één keer, direct na het aanmaken. Kwijt? Maak een nieuwe; de oude werkt dan niet meer.</p>
+  <h2 class="sec">Challenge</h2>
+  <section class="card">
     <div class="g2">
-      <div class="field"><label>Eerste dag (dd-mm-jjjj)</label><input type="text" data-bind="admin.start" value="${esc(state.admin.start)}"></div>
-      <div class="field"><label>Laatste dag (dd-mm-jjjj)</label><input type="text" data-bind="admin.end" value="${esc(state.admin.end)}"></div>
+      <div class="field" style="margin-top:0"><label for="d1">Eerste dag</label><input id="d1" type="text" inputmode="numeric" placeholder="dd-mm-jjjj" data-bind="admin.start" value="${esc(state.admin.start)}"></div>
+      <div class="field" style="margin-top:0"><label for="d2">Laatste dag</label><input id="d2" type="text" inputmode="numeric" placeholder="dd-mm-jjjj" data-bind="admin.end" value="${esc(state.admin.end)}"></div>
     </div>
-    <div class="field"><label>Naam van de site</label><input type="text" data-bind="admin.siteName" value="${esc(state.admin.siteName)}"></div>
-    <p class="small muted">Nu: ${L.totalDays(s)} dagen, ${L.totalWeeks(s)} weken.</p>
+    <div class="field"><label for="sn">Naam van de site</label><input id="sn" type="text" data-bind="admin.siteName" value="${esc(state.admin.siteName)}"></div>
+    <p class="small muted" style="margin:10px 0 12px">Nu: ${L.totalDays(s)} dagen, ${L.totalWeeks(s)} weken.</p>
     <button class="btn pri" data-act="saveSettings">Opslaan</button>
-  </section>
-  <section class="card"><h3>Deelnemers (${ms.length})</h3>
-    <div class="list">${ms.map((m) => `
-      <div style="border:1px solid var(--line);border-radius:12px;padding:12px">
-        <div class="li"><span class="avatar sm">${initial(m.name)}</span><div class="grow"><b>${esc(m.name)}</b> ${m.role === 'admin' ? '<span class="chip done">beheerder</span>' : ''}<br><span class="small muted">${goalsOf(m.id).length} doel(en)</span></div></div>
-        <div class="row" style="justify-content:flex-start;margin-top:10px;gap:8px">
-          <button class="btn sm lime" data-act="goals" data-id="${m.id}">Doelen</button>
-          <button class="btn sm" data-act="resetLink" data-id="${m.id}">Nieuwe link</button>
-          <button class="btn sm" data-act="rename" data-id="${m.id}">Naam</button>
-          ${m.role === 'admin' ? (adminCount > 1 ? `<button class="btn sm" data-act="role" data-id="${m.id}" data-v="member">Geen beheerder meer</button>` : '') : `<button class="btn sm" data-act="role" data-id="${m.id}" data-v="admin">Maak beheerder</button>`}
-          ${m.id !== me().id ? `<button class="btn sm danger" data-act="delete" data-id="${m.id}">Verwijder</button>` : ''}
-        </div></div>`).join('')}</div>
-    <div class="field" style="margin-top:20px"><label>Deelnemer toevoegen</label>
-      <div class="li"><input type="text" placeholder="Voornaam" data-bind="admin.newName" value="${esc(state.admin.newName)}" maxlength="40"><button class="btn pri" data-act="addMember">Toevoegen</button></div></div>
   </section>`;
 }
 
@@ -437,24 +482,21 @@ function viewGoalEditor() {
   const m = memberById(ed.memberId);
   const ms = L.milestoneDates(S());
   return `
-  <section class="card">
-    <div class="row"><h2>Doelen van ${esc(m.name)}</h2><button class="btn" data-act="closeGoals">Terug</button></div>
-    <p class="muted small">Vul per doel de startwaarde in en wat ${esc(m.name)} wil bereiken bij elke tussenstap. Een deelnemer kan meerdere doelen hebben.</p>
-    ${ed.goals.map((g, i) => `<div class="gedit">
-      <div class="g2">
-        <div class="field" style="margin-top:0"><label>Naam van het doel</label><input type="text" data-bind="admin.editing.goals.${i}.name" value="${esc(g.name)}" placeholder="bijv. 5 km hardlopen" maxlength="80"></div>
-        <div class="field" style="margin-top:0"><label>Soort</label><select data-bind="admin.editing.goals.${i}.kind" data-rerender="1">${Object.entries(L.KINDS).map(([k, v]) => `<option value="${k}" ${g.kind === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></div>
-      </div>
-      ${L.KINDS[g.kind].hasUnit ? `<div class="field"><label>Eenheid</label><input type="text" list="units" maxlength="12" data-bind="admin.editing.goals.${i}.unit" value="${esc(g.unit)}" placeholder="kg, %, cm, herhalingen, …"><small>Typ zelf een eenheid of kies er een. Leeg laten mag ook.</small></div>` : ''}
-      <div class="g2"><div class="field"><label>Wat is beter?</label><select data-bind="admin.editing.goals.${i}.better"><option value="lager" ${g.better === 'lager' ? 'selected' : ''}>Lager (tijd, gewicht kwijt)</option><option value="hoger" ${g.better === 'hoger' ? 'selected' : ''}>Hoger (meer kilo's, herhalingen)</option></select></div>
-        <div class="field"><label>Startwaarde</label><input type="text" data-bind="admin.editing.goals.${i}.start" value="${esc(g.start)}" placeholder="${L.KINDS[g.kind].placeholder}"></div></div>
-      <div class="field"><label>Doelen per tussenstap</label><div class="g4">${[0, 1, 2, 3].map((j) => `<div><small>${L.MILESTONE_LABELS[j]} (${L.fmtShort(ms[j]).replace(/^\w+ /, '')})</small><input type="text" data-bind="admin.editing.goals.${i}.targets.${j}" value="${esc(g.targets[j])}" placeholder="${L.KINDS[g.kind].placeholder}"></div>`).join('')}</div>
+  <div class="fhead"><h1>DOELEN</h1><button class="x" data-act="closeGoals" aria-label="Terug">${ic('close', 24, 2.2)}</button></div>
+  <div class="li"><span class="avatar">${initial(m.name)}</span><b style="font-size:18px">${esc(m.name)}</b></div>
+  ${ed.goals.map((g, i) => `<section class="card gcard">
+    <div class="field" style="margin-top:0"><label>Naam van het doel</label><input type="text" data-bind="admin.editing.goals.${i}.name" value="${esc(g.name)}" placeholder="bijv. 5 km hardlopen" maxlength="80"></div>
+    <div class="g2"><div class="field"><label>Soort</label><select data-bind="admin.editing.goals.${i}.kind" data-rerender="1">${Object.entries(L.KINDS).map(([k, v]) => `<option value="${k}" ${g.kind === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></div>
+      ${L.KINDS[g.kind].hasUnit ? `<div class="field"><label>Eenheid</label><input type="text" list="units" maxlength="12" data-bind="admin.editing.goals.${i}.unit" value="${esc(g.unit)}" placeholder="kg, %, cm, …"></div>` : '<div></div>'}</div>
+    <div class="g2"><div class="field"><label>Wat is beter?</label><select data-bind="admin.editing.goals.${i}.better"><option value="lager" ${g.better === 'lager' ? 'selected' : ''}>Lager</option><option value="hoger" ${g.better === 'hoger' ? 'selected' : ''}>Hoger</option></select></div>
+      <div class="field"><label>Startwaarde</label><input type="text" data-bind="admin.editing.goals.${i}.start" value="${esc(g.start)}" placeholder="${L.KINDS[g.kind].placeholder}"></div></div>
+    <div class="field"><label>Doel per tussenstap</label><div class="g4">${[0, 1, 2, 3].map((j) => `<div><small>${L.MILESTONE_LABELS[j]}<br>${L.fmtShort(ms[j]).replace(/^\w+ /, '')}</small><input type="text" data-bind="admin.editing.goals.${i}.targets.${j}" value="${esc(g.targets[j])}" placeholder="${L.KINDS[g.kind].placeholder}"></div>`).join('')}</div>
       <small>${L.KINDS[g.kind].hint}</small></div>
-      <button class="btn sm danger" style="margin-top:10px" data-act="rmGoal" data-i="${i}">Doel verwijderen</button>
-    </div>`).join('')}
-    <datalist id="units">${['kg', '%', 'cm', 'km', 'm', 'minuten', 'herhalingen', 'kcal', 'stappen', 'liter'].map((u) => `<option value="${u}">`).join('')}</datalist>
-    <div class="row" style="margin-top:16px"><button class="btn lime" data-act="addGoal">+ Doel toevoegen</button><button class="btn pri" data-act="saveGoals">Doelen opslaan</button></div>
-  </section>`;
+    <button class="linkbtn danger" style="margin-top:6px" data-act="rmGoal" data-i="${i}">Doel verwijderen</button>
+  </section>`).join('')}
+  <datalist id="units">${['kg', '%', 'cm', 'km', 'm', 'minuten', 'herhalingen', 'kcal', 'stappen', 'liter'].map((u) => `<option value="${u}">`).join('')}</datalist>
+  <button class="btn" data-act="addGoal">+ Doel toevoegen</button>
+  <div class="savebar"><button class="btn pri big" data-act="saveGoals">DOELEN OPSLAAN</button></div>`;
 }
 
 function renderModal() {
@@ -505,6 +547,39 @@ function go(view) {
 
 // ------------------------------------------------------------ acties
 const actions = {
+  async pushOn() {
+    if (state.push.busy) return;
+    state.push.busy = true;
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') { toast('Meldingen staan uit. Zet ze aan in de instellingen van je telefoon.', true); return; }
+      const reg = await pushRegistration();
+      await navigator.serviceWorker.ready;
+      const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(VAPID_PUBLIC_KEY) });
+      const j = sub.toJSON();
+      const ok = await call('xm_push_subscribe', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth }, 'Meldingen staan aan');
+      state.push.on = !!ok;
+    } catch (e) {
+      toast('Meldingen aanzetten lukt niet: ' + (e && e.message ? e.message : 'onbekende fout'), true);
+    } finally {
+      state.push.busy = false;
+      render();
+    }
+  },
+  async pushOff() {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = reg && await reg.pushManager.getSubscription();
+      if (sub) {
+        const endpoint = sub.endpoint;
+        await sub.unsubscribe();
+        await call('xm_push_unsubscribe', { p_endpoint: endpoint });
+      }
+      state.push.on = false;
+      toast('Meldingen staan uit');
+    } catch (e) { toast(e.message, true); }
+    render();
+  },
   toggleStory() { state.draft.story.open = !state.draft.story.open; render(); },
   openStory(el) { state.openStory = state.openStory === el.dataset.k ? '' : el.dataset.k; render(); },
   openStoryFromHome(el) { state.openStory = el.dataset.k; go('stories'); },
